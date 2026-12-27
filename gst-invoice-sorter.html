@@ -1,0 +1,967 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GST Invoice Sorter</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --ink: #17202a;
+      --muted: #667085;
+      --line: #d9dee7;
+      --accent: #0f766e;
+      --accent-dark: #115e59;
+      --warn: #b45309;
+      --bad: #b42318;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    header {
+      padding: 24px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 28px;
+    }
+    p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    main {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    .toolbar {
+      display: grid;
+      grid-template-columns: minmax(260px, 1fr) auto auto;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .upload {
+      display: block;
+      padding: 18px;
+      border: 1px dashed #98a2b3;
+      border-radius: 8px;
+      background: var(--panel);
+      cursor: pointer;
+    }
+    .upload strong { display: block; margin-bottom: 4px; }
+    input[type=file] { display: none; }
+    button {
+      height: 44px;
+      border: 0;
+      border-radius: 8px;
+      padding: 0 16px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-dark); }
+    button.secondary {
+      background: #e6f3f1;
+      color: var(--accent-dark);
+    }
+    button:disabled {
+      background: #cbd5e1;
+      color: #f8fafc;
+      cursor: not-allowed;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .stat b {
+      display: block;
+      font-size: 22px;
+      margin-bottom: 4px;
+    }
+    .filters {
+      display: grid;
+      grid-template-columns: 1fr 190px 190px;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .filters input, .filters select {
+      width: 100%;
+      height: 42px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0 12px;
+      background: var(--panel);
+      color: var(--ink);
+    }
+    .table-wrap {
+      overflow: auto;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      min-width: 1700px;
+      border-collapse: collapse;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      font-size: 14px;
+      vertical-align: top;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: #f1f5f9;
+      z-index: 1;
+    }
+    tr.warning td { background: #fff7ed; }
+    tr.multi td { background: #eff6ff; }
+    .right { text-align: right; }
+    .status {
+      min-height: 22px;
+      margin: 8px 0 14px;
+      color: var(--muted);
+    }
+    .tag {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 3px 8px;
+      background: #eef2ff;
+      color: #3730a3;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .tag.warn {
+      background: #fef3c7;
+      color: var(--warn);
+    }
+    .tag.bad {
+      background: #fee4e2;
+      color: var(--bad);
+    }
+    @media (max-width: 780px) {
+      .toolbar, .filters, .stats { grid-template-columns: 1fr; }
+      main { padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>GST Invoice Sorter</h1>
+    <p>Upload multiple GST invoice PDFs, extract the key fields, review the results, and export Excel or CSV.</p>
+  </header>
+
+  <main>
+    <div class="toolbar">
+      <label class="upload">
+        <strong>Select GST invoice PDFs</strong>
+        <span>Text-based PDFs work best. Scanned/image PDFs will be marked for manual review.</span>
+        <input id="fileInput" type="file" accept="application/pdf" multiple>
+      </label>
+      <button id="exportExcel" disabled>Export Excel</button>
+      <button id="exportCsv" class="secondary" disabled>Export CSV</button>
+    </div>
+
+    <div id="status" class="status">No files selected yet.</div>
+
+    <section class="stats">
+      <div class="stat"><b id="totalFiles">0</b><span>Invoices</span></div>
+      <div class="stat"><b id="totalTaxable">0.00</b><span>Taxable value</span></div>
+      <div class="stat"><b id="totalGst">0.00</b><span>Total GST</span></div>
+      <div class="stat"><b id="totalAmount">0.00</b><span>Invoice total</span></div>
+    </section>
+
+    <section class="filters">
+      <input id="searchBox" placeholder="Search supplier, GSTIN, invoice number, file">
+      <select id="stateFilter">
+        <option value="">All GSTIN states</option>
+      </select>
+      <select id="reviewFilter">
+        <option value="">All rows</option>
+        <option value="review">Needs review</option>
+        <option value="ok">Looks OK</option>
+      </select>
+    </section>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>File</th>
+            <th>Invoice No.</th>
+            <th>Date</th>
+            <th>Supplier</th>
+            <th>Billed To</th>
+            <th>Description</th>
+            <th>HSN/SAC</th>
+            <th class="right">Qty</th>
+            <th>Unit</th>
+            <th>Supplier GSTIN</th>
+            <th>Buyer GSTIN</th>
+            <th>State</th>
+            <th class="right">Taxable</th>
+            <th class="right">Transportation</th>
+            <th class="right">CGST</th>
+            <th class="right">SGST</th>
+            <th class="right">IGST</th>
+            <th class="right">Total GST</th>
+            <th class="right">Invoice Total</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody">
+          <tr><td colspan="20">Upload invoices to begin.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    const fileInput = document.getElementById("fileInput");
+    const statusEl = document.getElementById("status");
+    const resultsBody = document.getElementById("resultsBody");
+    const exportExcelBtn = document.getElementById("exportExcel");
+    const exportCsvBtn = document.getElementById("exportCsv");
+    const searchBox = document.getElementById("searchBox");
+    const stateFilter = document.getElementById("stateFilter");
+    const reviewFilter = document.getElementById("reviewFilter");
+    let rows = [];
+    let itemRows = [];
+
+    const stateCodes = {
+      "01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
+      "05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
+      "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur",
+      "15": "Mizoram", "16": "Tripura", "17": "Meghalaya", "18": "Assam", "19": "West Bengal",
+      "20": "Jharkhand", "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+      "25": "Daman and Diu", "26": "Dadra and Nagar Haveli", "27": "Maharashtra", "28": "Andhra Pradesh",
+      "29": "Karnataka", "30": "Goa", "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu",
+      "34": "Puducherry", "35": "Andaman and Nicobar Islands", "36": "Telangana", "37": "Andhra Pradesh",
+      "38": "Ladakh", "97": "Other Territory"
+    };
+
+    fileInput.addEventListener("change", handleFiles);
+    searchBox.addEventListener("input", render);
+    stateFilter.addEventListener("change", render);
+    reviewFilter.addEventListener("change", render);
+    exportExcelBtn.addEventListener("click", exportExcel);
+    exportCsvBtn.addEventListener("click", exportCsv);
+
+    async function handleFiles(event) {
+      const files = Array.from(event.target.files || []);
+      rows = [];
+      itemRows = [];
+      resultsBody.innerHTML = "";
+      setButtons(false);
+      if (!files.length) {
+        statusEl.textContent = "No files selected yet.";
+        render();
+        return;
+      }
+
+      for (let i = 0; i < files.length; i += 1) {
+        statusEl.textContent = `Reading ${i + 1} of ${files.length}: ${files[i].name}`;
+        try {
+          const text = await extractPdfText(files[i]);
+          const parsed = parseInvoice(files[i].name, text);
+          rows.push(parsed);
+          if (parsed.items.length > 1) {
+            itemRows.push(...parsed.items.map(item => invoiceItemRow(parsed, item)));
+          }
+        } catch (error) {
+          rows.push({
+            file: files[i].name,
+            invoiceNo: "",
+            date: "",
+            supplier: "",
+            billedTo: "",
+            description: "",
+            hsnSac: "",
+            quantity: 0,
+            unit: "",
+            supplierGstin: "",
+            buyerGstin: "",
+            state: "",
+            taxable: 0,
+            transportation: 0,
+            cgst: 0,
+            sgst: 0,
+            igst: 0,
+            totalGst: 0,
+            invoiceTotal: 0,
+            itemCount: 0,
+            items: [],
+            status: "Needs review",
+            notes: error.message || "Could not read PDF"
+          });
+        }
+        render();
+      }
+      statusEl.textContent = `Finished ${files.length} PDF${files.length === 1 ? "" : "s"}. Review highlighted rows before exporting.`;
+      setButtons(rows.length > 0);
+    }
+
+    async function extractPdfText(file) {
+      const data = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data }).promise;
+      const pages = [];
+      for (let pageNo = 1; pageNo <= pdf.numPages; pageNo += 1) {
+        const page = await pdf.getPage(pageNo);
+        const content = await page.getTextContent();
+        pages.push(buildPageText(content.items));
+      }
+      const text = pages.join("\n").trim();
+      if (!text || text.length < 30) {
+        throw new Error("No readable text found. This may be a scanned invoice.");
+      }
+      return text;
+    }
+
+    function buildPageText(items) {
+      const lines = [];
+      for (const item of items) {
+        const y = Math.round(item.transform[5]);
+        let line = lines.find(existing => Math.abs(existing.y - y) <= 2);
+        if (!line) {
+          line = { y, parts: [] };
+          lines.push(line);
+        }
+        line.parts.push({ x: item.transform[4], text: item.str });
+      }
+      return lines
+        .sort((a, b) => b.y - a.y)
+        .map(line => line.parts.sort((a, b) => a.x - b.x).map(part => part.text).join(" ").replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .join("\n");
+    }
+
+    function parseInvoice(file, text) {
+      const gstins = uniqueMatches(text, /\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g);
+      const invoiceNo = extractInvoiceNo(text);
+      const date = extractInvoiceDate(text);
+      const items = parseLineItems(text);
+      const item = items[0] || emptyItem();
+      const supplier = guessSupplier(text);
+      const billedTo = guessBilledTo(text);
+      const description = item.description || guessDescription(text);
+      const supplierGstin = gstins[0] || "";
+      const buyerGstin = gstins.find(gstin => gstin !== supplierGstin) || "";
+      const state = supplierGstin ? `${supplierGstin.slice(0, 2)} - ${stateCodes[supplierGstin.slice(0, 2)] || "Unknown"}` : "";
+      const cgst = extractAmount(text, ["cgst", "central tax"]);
+      const sgst = extractAmount(text, ["sgst", "state tax", "utgst"]);
+      const igst = extractAmount(text, ["igst", "integrated tax"]);
+      const itemsTotal = round2(items.reduce((total, lineItem) => total + (Number(lineItem.amount) || 0), 0));
+      const invoiceTotal = extractAmount(text, ["grand total", "invoice total", "total amount", "net amount", "amount payable"]);
+      const transportation = extractTransportationAmount(text, itemsTotal, invoiceTotal);
+      const taxable = extractTaxableAmount(text, itemsTotal, transportation, invoiceTotal) || itemsTotal || extractAmount(text, ["taxable value", "taxable amount", "assessable value", "sub total"]);
+      const totalGst = round2(cgst + sgst + igst);
+      const notes = [];
+      if (!invoiceNo) notes.push("invoice number missing");
+      if (!date) notes.push("date missing");
+      if (!supplierGstin) notes.push("supplier GSTIN missing");
+      if (!invoiceTotal) notes.push("invoice total missing");
+      const needsReview = notes.length > 0;
+      if (items.length > 1) notes.push(`${items.length} line items grouped in separate sheet`);
+
+      return {
+        file,
+        invoiceNo,
+        date,
+        supplier,
+        billedTo,
+        description,
+        hsnSac: item.hsnSac,
+        quantity: item.quantity,
+        unit: item.unit,
+        supplierGstin,
+        buyerGstin,
+        state,
+        taxable,
+        transportation,
+        cgst,
+        sgst,
+        igst,
+        totalGst,
+        invoiceTotal,
+        itemCount: items.length,
+        items,
+        status: needsReview ? "Needs review" : "Looks OK",
+        notes: notes.join(", ")
+      };
+    }
+
+    function invoiceItemRow(invoice, item) {
+      return {
+        file: invoice.file,
+        invoiceNo: invoice.invoiceNo,
+        date: invoice.date,
+        supplier: invoice.supplier,
+        billedTo: invoice.billedTo,
+        serialNo: item.serialNo,
+        description: item.description,
+        hsnSac: item.hsnSac,
+        quantity: item.quantity,
+        unit: item.unit,
+        rate: item.rate,
+        amount: item.amount
+      };
+    }
+
+    function uniqueMatches(text, regex) {
+      return Array.from(new Set(text.match(regex) || []));
+    }
+
+    function firstMatch(text, patterns) {
+      for (const pattern of patterns) {
+        const match = text.match(pattern);
+        if (match && match[1]) return clean(match[1]);
+      }
+      return "";
+    }
+
+    function extractInvoiceNo(text) {
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      const labelPattern = /\b(?:invoice|inv\.?|bill)\s*(?:no\.?|number|num|#)\b/i;
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        const label = line.match(labelPattern);
+        if (!label) continue;
+
+        const afterLabel = clean(line.slice(label.index + label[0].length).replace(/^[:.#\-\s]+/, ""));
+        const sameLine = firstInvoiceCandidate(afterLabel);
+        if (sameLine) return sameLine;
+
+        for (let next = index + 1; next < Math.min(index + 4, lines.length); next += 1) {
+          const candidate = firstInvoiceCandidate(lines[next]);
+          if (candidate) return candidate;
+        }
+      }
+      return firstMatch(text, [
+        /\b(?:invoice|inv\.?|bill)\s*(?:no\.?|number|num|#)\s*[:.#-]?\s*([A-Z0-9][A-Z0-9\/\-]{2,})\b/i
+      ]);
+    }
+
+    function firstInvoiceCandidate(value) {
+      const ignored = /^(date|gstin|gst|state|export|tax|invoice|bill|no\.?|number)$/i;
+      const tokens = String(value || "").match(/\b[A-Z0-9][A-Z0-9\/\-]{2,}\b/gi) || [];
+      const candidate = tokens.find(token => !ignored.test(token) && !/^(OICE|VOICE|INVOICE)$/i.test(token));
+      return candidate ? clean(candidate).toUpperCase() : "";
+    }
+
+    function extractInvoiceDate(text) {
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      const labelPattern = /\b(?:invoice\s*date|bill\s*date|dated|date)\b/i;
+      const datePattern = /\b(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})\b/;
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        const label = line.match(labelPattern);
+        if (!label) continue;
+
+        const sameLine = line.slice(label.index + label[0].length).match(datePattern);
+        if (sameLine) return normalizeDate(sameLine[1]);
+
+        for (let next = index + 1; next < Math.min(index + 3, lines.length); next += 1) {
+          const nextLine = lines[next].match(datePattern);
+          if (nextLine) return normalizeDate(nextLine[1]);
+        }
+      }
+      return normalizeDate(firstMatch(text, [datePattern]));
+    }
+
+    function guessSupplier(text) {
+      const beforeGstin = text.split(/\bGSTIN\b|\bGST No\b|\bGSTIN\/UIN\b/i)[0] || "";
+      const candidates = beforeGstin
+        .split(/\n| Tax Invoice | Invoice /i)
+        .map(clean)
+        .filter(part => part.length >= 4 && part.length <= 80);
+      return candidates[0] || "";
+    }
+
+    function guessBilledTo(text) {
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      const labelPattern = /\b(?:billed\s*to|bill\s*to|buyer|consignee|receiver|customer|party\s*name)\b/i;
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        const label = line.match(labelPattern);
+        if (!label) continue;
+        const sameLine = clean(line.slice(label.index + label[0].length).replace(/^[:.\-\s]+/, ""));
+        const sameCandidate = billedToCandidate(sameLine);
+        if (sameCandidate) return sameCandidate;
+
+        for (let next = index + 1; next < Math.min(index + 6, lines.length); next += 1) {
+          const candidate = billedToCandidate(lines[next]);
+          if (candidate) return candidate;
+        }
+      }
+      return "";
+    }
+
+    function billedToCandidate(value) {
+      const candidate = clean(value)
+        .replace(/\b(?:gstin|gst\s*no|uin|state|code|address)\b.*$/i, "")
+        .replace(/^[.:#\-\s]+/, "");
+      if (!candidate || candidate.length < 3 || candidate.length > 80) return "";
+      if (/\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]/i.test(candidate)) return "";
+      if (/invoice|export|tax|date|grand total|description|hsn|sac|qty|unit|billed to|bill to|shipped to|ship to|buyer|consignee|receiver|customer/i.test(candidate)) return "";
+      return collapseRepeatedText(candidate);
+    }
+
+    function collapseRepeatedText(value) {
+      const text = clean(value);
+      const words = text.split(" ");
+      if (words.length % 2 !== 0) return text;
+      const half = words.length / 2;
+      const first = words.slice(0, half).join(" ");
+      const second = words.slice(half).join(" ");
+      return first.toLowerCase() === second.toLowerCase() ? first : text;
+    }
+
+    function guessDescription(text) {
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      const descriptionLine = lines.find(line => /description|particulars|item\s*name|service|goods/i.test(line));
+      if (descriptionLine) {
+        const withoutHeading = descriptionLine
+          .replace(/^(?:sr\.?\s*no\.?|s\.?\s*no\.?)\s*/i, "")
+          .replace(/\b(description|particulars|item\s*name|service|goods)\b\s*[:\-]*/i, "")
+          .replace(/\b(hsn|sac|qty|quantity|rate|taxable|cgst|sgst|igst|amount|total)\b.*$/i, "");
+        if (clean(withoutHeading).length >= 3) return clean(withoutHeading);
+      }
+      const likelyItem = lines.find(line =>
+        line.length >= 5 &&
+        line.length <= 100 &&
+        !/invoice|gstin|address|state|date|total|taxable|cgst|sgst|igst|amount|bank|terms/i.test(line) &&
+        /[a-zA-Z]/.test(line)
+      );
+      return likelyItem || "";
+    }
+
+    function emptyItem() {
+      return { serialNo: "", description: "", hsnSac: "", quantity: 0, unit: "", rate: 0, amount: 0 };
+    }
+
+    function parseLineItems(text) {
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      const items = [];
+      for (const line of lines) {
+        if (/hsn|sac|grand total|tax rate|total tax|invoice|gstin|\bb\/d\b|\bc\/f\b/i.test(line)) continue;
+        const match = line.match(/^\s*(\d+)\s*\.?\s+(.+?)\s+(\d{4,8})\s+([0-9,]+(?:\.\d{1,3})?)\s+([A-Z][A-Za-z.]{1,7})\b(.*)$/);
+        if (!match) continue;
+        const amounts = extractNumbers(match[6]);
+        const positiveAmounts = amounts.filter(value => value > 0);
+        const amount = positiveAmounts.length ? positiveAmounts[positiveAmounts.length - 1] : 0;
+        const rate = positiveAmounts.length >= 2 ? positiveAmounts[positiveAmounts.length - 2] : 0;
+        items.push({
+          serialNo: clean(match[1]),
+          description: clean(match[2]),
+          hsnSac: clean(match[3]),
+          quantity: toNumber(match[4]),
+          unit: clean(match[5]).replace(/\.$/, "").toUpperCase(),
+          rate,
+          amount
+        });
+      }
+      return items;
+    }
+
+    function extractAmount(text, labels) {
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      for (const label of labels) {
+        const amount = extractAmountFromLines(lines, label);
+        if (amount) return amount;
+      }
+      return 0;
+    }
+
+    function extractTaxableAmount(text, itemsTotal, transportation, invoiceTotal) {
+      if (transportation && itemsTotal) return itemsTotal;
+      if (transportation && invoiceTotal) return round2(invoiceTotal - transportation);
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      const taxSummary = lines.find(line => /zero rated|taxable value|taxable amount|assessable value/i.test(line) && /[0-9,]+\.\d{1,2}/.test(line));
+      if (!taxSummary) return 0;
+      const values = extractNumbers(taxSummary).filter(value => value > 0);
+      return values.length ? values[0] : 0;
+    }
+
+    function extractTransportationAmount(text, itemsTotal, invoiceTotal) {
+      const calculated = round2((Number(invoiceTotal) || 0) - (Number(itemsTotal) || 0));
+      if (calculated > 0) return calculated;
+
+      const lines = text.split(/\n+/).map(clean).filter(Boolean);
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (!/transport|transportation|freight|loading charge/i.test(line)) continue;
+        const nearbyText = [line, lines[index + 1], lines[index + 2]].filter(Boolean).join(" ");
+        const values = extractNumbers(nearbyText).filter(value => value >= 100);
+        if (values.length) return values[values.length - 1];
+      }
+      return 0;
+    }
+
+    function extractAmountFromLines(lines, label) {
+      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const labelPattern = new RegExp(`\\b${escaped}\\b`, "i");
+      for (const line of lines) {
+        const match = line.match(labelPattern);
+        if (!match) continue;
+
+        const isTaxColumn = /^(c|s|i)gst$|central tax|state tax|utgst|integrated tax/i.test(label);
+        const looksLikeHeader = /taxable|hsn|sac|qty|quantity|rate/i.test(line) && /cgst|sgst|igst/i.test(line);
+        if (isTaxColumn && looksLikeHeader) continue;
+
+        const afterLabel = line.slice(match.index + match[0].length);
+        const values = extractNumbers(afterLabel)
+          .filter(value => value > 0);
+        if (values.length) return values[values.length - 1];
+      }
+      return 0;
+    }
+
+    function extractNumbers(text) {
+      return Array.from(String(text || "").matchAll(/(?:rs\.?|inr)?\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.\d{1,3})?|[0-9]+(?:\.\d{1,3})?)/gi))
+        .filter(value => String(text || "")[value.index + value[0].length] !== "%")
+        .map(value => toNumber(value[1]));
+    }
+
+    function toNumber(value) {
+      const number = Number(String(value || "").replace(/,/g, ""));
+      return Number.isFinite(number) ? round2(number) : 0;
+    }
+
+    function round2(value) {
+      return Math.round((Number(value) || 0) * 100) / 100;
+    }
+
+    function clean(value) {
+      return String(value || "").replace(/[|]/g, " ").replace(/\s+/g, " ").trim();
+    }
+
+    function normalizeDate(value) {
+      if (!value) return "";
+      const parts = value.replace(/[.-]/g, "/").split("/");
+      if (parts.length !== 3) return value;
+      let [day, month, year] = parts;
+      if (year.length === 2) year = `20${year}`;
+      return `${day.padStart(2, "0")}/${month.padStart(2, "0")}/${year}`;
+    }
+
+    function render() {
+      const visible = filteredRows();
+      updateStats(visible);
+      updateStateFilter();
+      if (!rows.length) {
+        resultsBody.innerHTML = '<tr><td colspan="20">Upload invoices to begin.</td></tr>';
+        return;
+      }
+      if (!visible.length) {
+        resultsBody.innerHTML = '<tr><td colspan="20">No rows match the current filters.</td></tr>';
+        return;
+      }
+      resultsBody.innerHTML = visible.map(row => `
+        <tr class="${row.status === "Needs review" ? "warning" : row.itemCount > 1 ? "multi" : ""}">
+          <td>${escapeHtml(row.file)}</td>
+          <td>${escapeHtml(row.invoiceNo)}</td>
+          <td>${escapeHtml(row.date)}</td>
+          <td>${escapeHtml(row.supplier)}</td>
+          <td>${escapeHtml(row.billedTo)}</td>
+          <td>${escapeHtml(row.description)}</td>
+          <td>${escapeHtml(row.hsnSac)}</td>
+          <td class="right">${quantity(row.quantity)}</td>
+          <td>${escapeHtml(row.unit)}</td>
+          <td>${escapeHtml(row.supplierGstin)}</td>
+          <td>${escapeHtml(row.buyerGstin)}</td>
+          <td>${escapeHtml(row.state)}</td>
+          <td class="right">${money(row.taxable)}</td>
+          <td class="right">${money(row.transportation)}</td>
+          <td class="right">${money(row.cgst)}</td>
+          <td class="right">${money(row.sgst)}</td>
+          <td class="right">${money(row.igst)}</td>
+          <td class="right">${money(row.totalGst)}</td>
+          <td class="right">${money(row.invoiceTotal)}</td>
+          <td><span class="tag ${row.status === "Needs review" ? "warn" : ""}">${row.status}</span><br>${escapeHtml(row.notes)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function filteredRows() {
+      const query = searchBox.value.trim().toLowerCase();
+      const state = stateFilter.value;
+      const review = reviewFilter.value;
+      return rows.filter(row => {
+        const haystack = [row.file, row.invoiceNo, row.supplier, row.billedTo, row.description, row.hsnSac, row.quantity, row.unit, row.supplierGstin, row.buyerGstin, row.state].join(" ").toLowerCase();
+        const queryOk = !query || haystack.includes(query);
+        const stateOk = !state || row.state === state;
+        const reviewOk = !review || (review === "review" ? row.status === "Needs review" : row.status !== "Needs review");
+        return queryOk && stateOk && reviewOk;
+      });
+    }
+
+    function updateStats(data) {
+      document.getElementById("totalFiles").textContent = data.length;
+      document.getElementById("totalTaxable").textContent = money(sum(data, "taxable"));
+      document.getElementById("totalGst").textContent = money(sum(data, "totalGst"));
+      document.getElementById("totalAmount").textContent = money(sum(data, "invoiceTotal"));
+    }
+
+    function updateStateFilter() {
+      const current = stateFilter.value;
+      const states = Array.from(new Set(rows.map(row => row.state).filter(Boolean))).sort();
+      stateFilter.innerHTML = '<option value="">All GSTIN states</option>' + states.map(state => `<option value="${escapeHtml(state)}">${escapeHtml(state)}</option>`).join("");
+      if (states.includes(current)) stateFilter.value = current;
+    }
+
+    function sum(data, key) {
+      return round2(data.reduce((total, row) => total + (Number(row[key]) || 0), 0));
+    }
+
+    function money(value) {
+      return Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function quantity(value) {
+      if (!value) return "";
+      return Number(value).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 3 });
+    }
+
+    function setButtons(enabled) {
+      exportExcelBtn.disabled = !enabled;
+      exportCsvBtn.disabled = !enabled;
+    }
+
+    function exportExcel() {
+      const visibleInvoices = filteredRows();
+      const data = exportRows(visibleInvoices);
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      applySummaryHighlights(worksheet, data);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Invoice Summary");
+      const usedNames = new Set(["Invoice Summary"]);
+      appendAllHsnSummarySheet(workbook, visibleInvoices, usedNames);
+      appendGroupedItemSheets(workbook, visibleInvoices, usedNames);
+      XLSX.writeFile(workbook, "gst-invoice-sorted.xlsx");
+    }
+
+    function exportCsv() {
+      const data = exportRows(filteredRows());
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const csv = XLSX.utils.sheet_to_csv(worksheet);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "gst-invoice-sorted.csv";
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }
+
+    function exportRows(invoiceRows) {
+      return invoiceRows.map(row => ({
+        "File": row.file,
+        "Invoice No": row.invoiceNo,
+        "Date": row.date,
+        "Supplier": row.supplier,
+        "Billed To": row.billedTo,
+        "Description": row.description,
+        "HSN/SAC": row.hsnSac,
+        "Qty": row.quantity,
+        "Unit": row.unit,
+        "Item Count": row.itemCount,
+        "Multi Item Invoice": row.itemCount > 1 ? "YES" : "",
+        "Supplier GSTIN": row.supplierGstin,
+        "Buyer GSTIN": row.buyerGstin,
+        "State": row.state,
+        "Taxable Value": row.taxable,
+        "Transportation": row.transportation,
+        "CGST": row.cgst,
+        "SGST": row.sgst,
+        "IGST": row.igst,
+        "Total GST": row.totalGst,
+        "Invoice Total": row.invoiceTotal,
+        "Status": row.status,
+        "Notes": row.notes
+      }));
+    }
+
+    function applySummaryHighlights(worksheet, data) {
+      const range = XLSX.utils.decode_range(worksheet["!ref"] || "A1:A1");
+      data.forEach((row, index) => {
+        if (row["Multi Item Invoice"] !== "YES") return;
+        const excelRow = index + 1;
+        for (let col = range.s.c; col <= range.e.c; col += 1) {
+          const cellRef = XLSX.utils.encode_cell({ r: excelRow, c: col });
+          if (!worksheet[cellRef]) continue;
+          worksheet[cellRef].s = {
+            fill: { patternType: "solid", fgColor: { rgb: "DDEBFF" } }
+          };
+        }
+      });
+    }
+
+    function appendAllHsnSummarySheet(workbook, invoiceRows, usedNames) {
+      const rows = exportAllHsnSummaryRows(invoiceRows);
+      if (!rows.length) return;
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(workbook, worksheet, uniqueSheetName("HSN Summary", usedNames));
+    }
+
+    function exportAllHsnSummaryRows(invoiceRows) {
+      const groups = new Map();
+      invoiceRows.forEach(invoice => {
+        const sourceRows = (Number(invoice.itemCount) || 0) > 1
+          ? itemRows.filter(row => row.file === invoice.file && row.invoiceNo === invoice.invoiceNo)
+          : [singleInvoiceItemRow(invoice)];
+
+        sourceRows.forEach(row => {
+          const hsnSac = row.hsnSac || "No HSN/SAC";
+          if (!groups.has(hsnSac)) {
+            groups.set(hsnSac, {
+              hsnSac,
+              descriptions: new Set(),
+              quantity: 0,
+              units: new Set(),
+              amount: 0,
+              invoiceCount: new Set(),
+              itemCount: 0
+            });
+          }
+          const group = groups.get(hsnSac);
+          if (row.description) group.descriptions.add(row.description);
+          if (row.unit) group.units.add(row.unit);
+          group.quantity = round2(group.quantity + (Number(row.quantity) || 0));
+          group.amount = round2(group.amount + (Number(row.amount) || 0));
+          group.invoiceCount.add(`${row.file}||${row.invoiceNo}`);
+          group.itemCount += 1;
+        });
+      });
+
+      return Array.from(groups.values()).map(group => ({
+        "HSN/SAC": group.hsnSac,
+        "Descriptions": Array.from(group.descriptions).join(", "),
+        "Total Qty": group.quantity,
+        "Unit": Array.from(group.units).join(", "),
+        "Total Amount": group.amount,
+        "Invoice Count": group.invoiceCount.size,
+        "Item Count": group.itemCount
+      }));
+    }
+
+    function singleInvoiceItemRow(invoice) {
+      return {
+        file: invoice.file,
+        invoiceNo: invoice.invoiceNo,
+        description: invoice.description,
+        hsnSac: invoice.hsnSac,
+        quantity: invoice.quantity,
+        unit: invoice.unit,
+        amount: invoice.taxable || invoice.invoiceTotal || 0
+      };
+    }
+
+    function appendGroupedItemSheets(workbook, invoiceRows, usedNames) {
+      invoiceRows
+        .filter(row => (Number(row.itemCount) || 0) > 1)
+        .forEach(invoice => {
+          const groupedRows = exportGroupedHsnRows(invoice);
+          if (!groupedRows.length) return;
+          const sheetName = uniqueSheetName(sheetNameFromFile(invoice.file), usedNames);
+          const worksheet = XLSX.utils.json_to_sheet(groupedRows);
+          XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+        });
+    }
+
+    function exportGroupedHsnRows(invoice) {
+      const key = `${invoice.file}||${invoice.invoiceNo}`;
+      const groups = new Map();
+      itemRows
+        .filter(row => `${row.file}||${row.invoiceNo}` === key)
+        .forEach(row => {
+          const hsnSac = row.hsnSac || "No HSN/SAC";
+          if (!groups.has(hsnSac)) {
+            groups.set(hsnSac, {
+              file: row.file,
+              invoiceNo: row.invoiceNo,
+              date: row.date,
+              billedTo: row.billedTo,
+              hsnSac,
+              descriptions: new Set(),
+              quantity: 0,
+              units: new Set(),
+              amount: 0,
+              itemCount: 0
+            });
+          }
+          const group = groups.get(hsnSac);
+          if (row.description) group.descriptions.add(row.description);
+          if (row.unit) group.units.add(row.unit);
+          group.quantity = round2(group.quantity + (Number(row.quantity) || 0));
+          group.amount = round2(group.amount + (Number(row.amount) || 0));
+          group.itemCount += 1;
+        });
+
+      return Array.from(groups.values()).map(group => ({
+        "File": group.file,
+        "Invoice No": group.invoiceNo,
+        "Date": group.date,
+        "Billed To": group.billedTo,
+        "HSN/SAC": group.hsnSac,
+        "Descriptions": Array.from(group.descriptions).join(", "),
+        "Total Qty": group.quantity,
+        "Unit": Array.from(group.units).join(", "),
+        "Total Amount": group.amount,
+        "Item Count": group.itemCount
+      }));
+    }
+
+    function sheetNameFromFile(file) {
+      const baseName = String(file || "Multi Item Bill").replace(/\.[^.]+$/, "");
+      const cleaned = baseName.replace(/[\[\]\:\*\?\/\\]/g, " ").replace(/\s+/g, " ").trim();
+      return cleaned || "Multi Item Bill";
+    }
+
+    function uniqueSheetName(name, usedNames) {
+      const base = name.slice(0, 31);
+      let candidate = base;
+      let counter = 2;
+      while (usedNames.has(candidate)) {
+        const suffix = ` ${counter}`;
+        candidate = `${base.slice(0, 31 - suffix.length)}${suffix}`;
+        counter += 1;
+      }
+      usedNames.add(candidate);
+      return candidate;
+    }
+
+    function escapeHtml(value) {
+      return String(value || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
